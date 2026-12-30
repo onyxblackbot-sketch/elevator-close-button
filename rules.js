@@ -1,18 +1,18 @@
 const waves=[
-  ['普通女上班族','再一秒就打卡！',['ol'],[3.4]],
-  ['伸腳卡門姊','我的鞋先上！',['foot'],[3.9],'foot'],
-  ['飛天丟包千金','包包，幫我佔位！',['handbag'],[4.0],'handbag'],
-  ['滑壘女業務','安全上壘！',['ol','slide'],[4.1,4.2]],
-  ['狂奔新娘','捧花要遲到了！',['bride'],[4.6]],
-  ['掃地機器人騎士','讓一下，吸力全開！',['vacuum','ol'],[5.0,4.4]],
-  ['紙箱偽裝快遞妹','你的包裹自己來了！',['box','foot'],[4.45,4.25],'box'],
-  ['暴走白鵝軍團','嘎！嘎！嘎！',['goose','goose','goose','goose','goose'],[4.8,4.6,5.2,4.5,4.9]],
-  ['女子馬拉松大軍','終點線在電梯裡！',['marathon','marathon','marathon','marathon','marathon','handbag'],[4.8,5.0,4.75,5.1,4.9,4.8],'handbag'],
-  ['講電話的女上司','等我。考績還沒送。',['boss'],[4.8],'boss']
+  ['時尚女上班族','再一秒就打卡！',['ol'],[3.4]],
+  ['高跟鞋卡門辣妹','我的鞋先上！',['foot'],[3.9],'foot'],
+  ['性感丟包女神','包包，幫我佔位！',['handbag'],[4.0],'handbag'],
+  ['特技飛撲女業務','這單我接了！',['ol','slide'],[4.1,4.2]],
+  ['暴走雪怪來襲','這層太熱了！',['yeti'],[4.6]],
+  ['未來仿生人騎士','已鎖定空位。',['android','ol'],[5.0,4.4]],
+  ['空中大白鯊','門縫也是海峽！',['shark'],[4.45],'shark'],
+  ['失控飛鳥軍團','借個空域！',Array(5).fill('stork'),[4.8,4.6,5.2,4.5,4.9]],
+  ['異形與美女大逃殺','快關！牠在後面！',['ol','marathon','handbag','alien'],[4.8,5.0,4.8,4.75],'handbag'],
+  ['講電話的女上司','等我。考績還沒送。',['boss','alien'],[4.8,4.4],'boss']
 ];
 export const floors=waves.map(([name,call,types,speeds,jammer])=>({name,call,types,speeds,jammer}));
-const hits={foot:3,box:3,handbag:4,boss:5};
-const jamAt={foot:3.7,box:4.8,handbag:10,boss:7.2};
+const hits={foot:3,shark:3,handbag:4,boss:5};
+const jamAt={foot:3.7,shark:4.8,handbag:10,boss:7.2};
 const lanes=[0,-1.03,1.08,-1.66,1.7,-.53];
 export function fresh(){
   return {screen:'title',waveIndex:-1,floor:0,doorClose:0,jammed:false,jamTapsLeft:0,deniedCount:0,combo:0,maxCombo:0,closeCalls:0,lives:3,bossOutcome:null,endingId:null,runners:[],score:0,phase:'idle',clock:0,events:[]};
@@ -21,7 +21,7 @@ function event(s,kind,data={}){s.events.push({kind,...data})}
 export function enter(s,idx,arriving=false){
   const w=floors[idx];
   Object.assign(s,{screen:'play',waveIndex:idx,floor:idx+1,phase:arriving?'opening':'run',beat:0,doorClose:arriving?1:0,velocity:0,lastTap:-10,jamUsed:false,jammed:false,jamTapsLeft:0,slow:0,travel:false,age:0});
-  s.runners=w.types.map((type,i)=>({type,x:lanes[i],z:23.0+(i%3)*.65+Math.floor(i/3)*.6,speed:w.speeds[i],status:'running',stun:0}));
+  s.runners=w.types.map((type,i)=>({type,x:lanes[i],z:23.0+(i%3)*.65+Math.floor(i/3)*.6+(type==='alien'?2.4:0),speed:w.speeds[i],status:'running',stun:0}));
   event(s,'wave');
 }
 function checkJam(s){
@@ -31,7 +31,7 @@ function checkJam(s){
   if(r.z>jamAt[type]&&s.doorClose<.64)return;
   Object.assign(s,{jamUsed:true,jammed:true,jamTapsLeft:hits[type],jamIndex:index,jamAge:0,doorClose:Math.min(.72,s.doorClose)});
   event(s,'jam',{index,type,z:r.z});
-  if(type==='foot'||type==='box')r.status='lunging';
+  if(type==='foot'||type==='shark')r.status='lunging';
 }
 function latch(s){
   s.doorClose=1;s.velocity=0;s.phase='slam';s.beat=0;s.combo++;s.maxCombo=Math.max(s.combo,s.maxCombo);

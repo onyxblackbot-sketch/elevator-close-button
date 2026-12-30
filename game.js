@@ -5,8 +5,6 @@ import * as audio from './audio.js';
 const byId=id=>document.getElementById(id);
 const cab=document.querySelector('.cab'), stage=byId('stage'), press=byId('press'), manual=byId('instructions');
 let s=fresh(),view,heldBy=null,previous=0,burstUntil=0,bubbleUntil=0,flash=0,pressUntil=0,nextHonk=0,summary='',shareReset;
-function fit(){document.documentElement.style.setProperty('--app-h',(window.visualViewport?.height||window.innerHeight)+'px')}
-fit();window.visualViewport?.addEventListener('resize',fit);window.addEventListener('resize',fit);
 function screen(name){
   cab.dataset.screen=name;for(const id of ['title','play','result'])byId(id).hidden=id!==name;
 }
@@ -15,6 +13,9 @@ function muteIcon(){
   btn.setAttribute('aria-label',audio.silent()?'開啟音效':'靜音');btn.setAttribute('aria-pressed',String(audio.silent()));
 }
 muteIcon();byId('mute').onclick=()=>{audio.unlock();audio.toggle();muteIcon();audio.play('tap')};
+const credits=byId('credits');
+byId('show-credits').onclick=()=>credits.showModal();
+byId('close-credits').onclick=()=>credits.close();
 byId('help').onclick=()=>manual.showModal();byId('got-it').onclick=()=>manual.close();
 function bubble(text,duration=1.3){
   byId('bubble').textContent=text;byId('bubble').hidden=false;bubbleUntil=s.clock+duration;
@@ -27,20 +28,21 @@ function hud(){
   const opening=s.phase==='opening';
   press.classList.toggle('opening',opening);
   text('button-caption',opening?'開門中 ⋯ '+Math.max(1,Math.ceil(3.1-s.age)):s.phase==='slam'?'已鎖門':s.phase==='barge'?'被擠進來了':'狂點關門');
+  text('outer-floor',byId('led-num').textContent);
   const n=Math.round(s.doorClose*100);
   text('percent',n+'%');byId('fill').style.transform='scaleX('+s.doorClose.toFixed(3)+')';
-  byId('jam').hidden=!s.jammed;if(s.jammed)text('jam','⚠️ 卡住了！狂點彈飛！(剩 '+s.jamTapsLeft+' 下)');
+  byId('jam').hidden=!s.jammed;if(s.jammed)text('jam','卡門！再點 '+s.jamTapsLeft+' 下');
   text('denied',String(s.deniedCount).padStart(2,'0'));text('combo','連擊 × '+s.combo);
   const hearts=byId('hearts');
   if(hearts.dataset.lives!==String(s.lives)){
     hearts.dataset.lives=s.lives;hearts.setAttribute('aria-label','剩 '+s.lives+' 格');
-    hearts.innerHTML=[0,1,2].map(i=>'<svg class="'+(i>=s.lives?'lost':'')+'"><use href="#heart"/></svg>').join('');
+    hearts.innerHTML=[0,1,2].map(i=>'<svg class="'+(i>=s.lives?'lost':'')+'"><use href="#slot"/></svg>').join('');
   }
 }
 const quotes={dictator:'你守住了空位，也空出了工位。',fired:'你關門的速度，比離職手續還快。',diplomat:'你只留了一格，剛好放得下考績。',sardine:'你搭的是電梯，還是沙丁魚罐頭？',saint:'你的一小步，是全辦公室的一大步。'};
 function result(){
   heldBy=null;screen('result');const fired=s.bossOutcome==='slammed';
-  byId('badge').src='./assets/result-'+(fired?'fired':'dictator')+'.webp';
+  byId('badge').src='./assets/result-'+(s.endingId==='fired'?'fired':'dictator')+'.webp';
   const headline='今天你拒絕了 '+s.deniedCount+' 個人！',outcome=fired?'已被開除':s.bossOutcome==='entered'?'求生欲滿點社畜':'尚未遇見';
   text('headline',headline);text('result-floor',String(s.floor).padStart(2,'0')+' F');
   text('tier',titles[s.endingId]);text('quote',quotes[s.endingId]);
@@ -48,14 +50,14 @@ function result(){
   summary='《電梯關門鍵 3D：誰也別想上來》\n'+headline+'\n'+titles[s.endingId]+'｜'+s.floor+' 樓｜最高 '+s.maxCombo+' 連｜極限壓線 '+s.closeCalls+' 次｜上司結局：'+outcome+'｜得分 '+s.score;
   text('share','複製戰績');audio.play(fired?'fired':'victory');
 }
-const ejected={foot:'鞋子比我先下班！',handbag:'我的包有回程票？！',box:'退貨免運？！',boss:'這筆算你的。'};
+const ejected={foot:'鞋子比我先下班！',handbag:'我的包有回程票？！',shark:'這道門比我牙硬！',boss:'這筆算你的。'};
 function events(){
   for(const e of s.events.splice(0)){
     switch(e.kind){
       case 'wave':{
         const w=floors[s.waveIndex];heldBy=null;flash=0;
         screen('play');view.resize();view.wave(s);
-        text('wave-no',s.floor+'F');text('wave-title',w.name);text('led-num',String(s.floor).padStart(2,'0'));
+        text('wave-no',s.floor===10?'最終首領':s.floor+'F');text('wave-title',w.name);text('led-num',String(s.floor).padStart(2,'0'));
         document.querySelector('.stage-label').classList.toggle('boss',s.floor===10);
         byId('burst').hidden=true;bubble(w.call,s.phase==='opening'?2.8:1.7);
         text('hint',s.floor===1?'連點按鈕或畫面':'壓線關門有加分');
@@ -81,12 +83,18 @@ function events(){
     }
   }
 }
-const ready=makeScene(byId('scene')).then(v=>{view=v;view.frame(0,s)}).catch(error=>{
-  byId('start').textContent='請啟用 3D 顯示';byId('start').disabled=true;throw error;
+function loadProgress(value){
+  byId('load-bar').value=value;text('load-value',value+'%');
+}
+const ready=makeScene(byId('scene'),loadProgress).then(v=>{
+  view=v;view.frame(0,s);byId('start').disabled=false;byId('loading').hidden=true;
+  text('status-text','系統就緒');cab.classList.add('ready');
+}).catch(error=>{
+  text('status-text','載入失敗');byId('loading').hidden=true;byId('start').textContent='無法載入 3D';byId('start').disabled=true;throw error;
 });
 function begin(idx=0){
   audio.unlock();const run=()=>{
-    if(manual.open)manual.close();clearTimeout(shareReset);s=fresh();previous=0;pressUntil=0;heldBy=null;enter(s,idx);events();hud();view.frame(0,s);
+    if(manual.open)manual.close();if(credits.open)credits.close();clearTimeout(shareReset);s=fresh();previous=0;pressUntil=0;heldBy=null;enter(s,idx);events();hud();view.frame(0,s);
   };
   if(view)run();else return ready.then(run);
 }
@@ -108,12 +116,12 @@ window.addEventListener('pointerup',release);window.addEventListener('pointercan
 press.addEventListener('click',e=>{if(e.detail===0)tap()});
 byId('start').onclick=()=>begin();byId('restart').onclick=()=>begin();
 document.addEventListener('keydown',e=>{
-  if(!['Space','Enter'].includes(e.code)||manual.open)return;
+  if(!['Space','Enter'].includes(e.code)||manual.open||credits.open)return;
   if(document.activeElement?.tagName==='BUTTON'&&document.activeElement!==press&&s.screen!=='play')return;
   if(e.target===byId('mute'))return;
   e.preventDefault();if(e.repeat)return;
   if(s.screen==='play'){if(heldBy===null){heldBy=e.code;tap()}}
-  else if(s.screen==='title'||s.screen==='result')begin();
+  else if(view&&(s.screen==='title'||s.screen==='result'))begin();
 });
 window.addEventListener('keyup',e=>{if(e.code===heldBy)heldBy=null});
 window.addEventListener('blur',()=>{heldBy=null});document.addEventListener('visibilitychange',()=>{previous=0;heldBy=null});

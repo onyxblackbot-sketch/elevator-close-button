@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#a9cabd">
+  <meta name="theme-color" content="#171b1e">
   <title>電梯關門鍵 3D：誰也別想上來</title>
   <link rel="icon" href="data:,">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -15,37 +16,49 @@
     <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1zm10 1v14"/></symbol>
     <symbol id="close-mark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 4v16l9-8zm20 0v16l-9-8z"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
-    <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3 12C-3 3 7-1 12 6c5-7 15-3 9 6z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="slot" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 5v14"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v2"/></symbol>
   </svg>
-  <div class="draft" aria-hidden="true"><div class="guide g-left"></div><div class="guide g-right"></div><div class="blueprint"><div class="blue-led">▲ 01</div><div class="blue-doors"></div><div class="blue-line"></div></div><div class="blue-panel"><i>▲</i><i>▼</i><b>▶◀</b></div></div>
+  <div class="surround" aria-hidden="true"><div class="wall-panel left"></div><div class="wall-panel right"></div><div class="call-station"><div class="station-led">▲ <b id="outer-floor">01</b></div><i>▲</i><i>▼</i></div></div>
   <main class="cab" data-screen="title">
-    <header><div class="brand-icon"><svg><use href="#lift"/></svg></div><b>通勤街機</b><span class="brand-divider"></span><small>電梯機台</small><button id="mute" class="sound" aria-label="靜音" aria-pressed="false"><svg><use href="#volume"/></svg></button></header>
+    <header>
+      <div class="brand"><span class="brand-icon"><svg><use href="#lift"/></svg></span><b>獨享電梯</b></div>
+      <div class="hud"><div class="led"><i>▲</i><strong id="led-num">01</strong><b>F</b></div><div class="hud-denied"><small>已拒絕</small><b id="denied">00</b></div><div class="hud-lives"><small>獨享空位</small><span id="hearts"></span></div></div>
+      <button id="mute" class="sound" aria-label="靜音" aria-pressed="false"><svg><use href="#volume"/></svg></button>
+    </header>
     <section id="title" class="screen">
       <div class="cover">
-        <img class="key-art" src="./assets/title-hero.webp" alt="女上司、新娘、上班族與白鵝衝向電梯">
+        <img class="key-art" src="./assets/title-hero.webp" alt="女上司衝向電梯，走廊上方游來大白鯊">
         <div class="cover-wash"></div>
-        <div class="cover-status"><span class="status"><i></i> 系統就緒</span><span class="serial">機台 <b>№ 01</b></span></div>
-        <div class="mast"><h1>電梯<span>關門鍵</span><em>3D</em></h1><p><i></i>誰也別想上來！<i></i></p></div>
-        <div class="speech title-speech">等我一下！</div>
-        <div class="corner-index"><b>01</b> / 10 F</div>
+        <div class="cover-status"><span class="status"><i></i><span id="status-text">載入中</span></span><span class="floor-index">▲ <b>01</b><small> / 10 F</small></span></div>
+        <div class="mast"><div class="challenge"><i></i>生存挑戰</div><h1>電梯關門鍵<em>3D</em></h1><p>誰也別想上來<span>！</span></p>
+          <div class="mission"><span><svg><use href="#stack"/></svg><b>10</b> 層挑戰</span><i></i><span><svg><use href="#slot"/></svg><b>3</b> 格獨享空位</span></div>
+        </div>
       </div>
-      <div class="controls">
-        <div class="label-line"><span>操作面板</span><i></i><b>● ● ●</b></div>
-        <div class="actions"><button id="start" class="red"><svg><use href="#close-mark"/></svg>開始關門<svg class="cta-arrow"><use href="#arrow"/></svg></button><button id="help" class="secondary"><svg><use href="#book"/></svg>玩法</button></div>
-        <div class="footnote"><span><i class="stairs">▰</i> 10 層挑戰</span><b>／</b><span><svg><use href="#heart"/></svg> 3 格獨享空位</span></div>
+      <div class="controls title-controls">
+        <div class="label-line"><span>操作面板</span><i></i><span class="grille" aria-hidden="true"></span></div>
+        <div id="loading"><span>模型載入中</span><progress aria-label="模型載入進度" id="load-bar" max="100" value="0"></progress><output id="load-value">0%</output></div>
+        <div class="actions"><button id="start" class="red" disabled><svg><use href="#close-mark"/></svg>開始關門</button><button id="help" class="secondary"><svg><use href="#book"/></svg>玩法</button></div>
+        <div class="plate-foot"><span class="hazard"></span><button id="show-credits"><svg><use href="#info"/></svg>素材來源</button><span class="hazard"></span></div>
       </div>
     </section>
     <section id="play" class="screen" hidden>
-      <div class="hud"><div class="led"><i>▲</i><strong id="led-num">01</strong><b>F</b></div><div class="hud-denied"><small>已拒絕</small><b id="denied">00</b></div><div class="hud-lives"><small>獨享空位</small><span id="hearts"></span></div></div>
       <div id="stage" aria-label="電梯走廊，連點關門"><canvas id="scene"></canvas><div class="stage-label"><b id="wave-no"></b><strong id="wave-title"></strong></div><div id="bubble" class="speech" hidden></div><div id="jam" hidden></div><div id="burst" hidden></div><div id="flash"></div></div>
       <div class="controls play-controls"><div class="label-line"><span>關門進度</span><i></i><b id="percent">0%</b></div><div class="meter"><i id="fill"></i></div><button id="press" class="red"><svg><use href="#close-mark"/></svg><span id="button-caption">狂點關門</span></button><div class="footnote"><span id="combo">連擊 × 0</span><b>／</b><span id="hint">連點按鈕或畫面</span></div></div>
     </section>
     <section id="result" class="screen" hidden>
-      <div class="ticket"><div class="receipt-head"><span>通勤成績單</span><b id="result-floor"></b></div><img id="badge" alt="結局徽章"><h2 id="headline"></h2><div id="tier"></div><p id="quote"></p><dl id="stats"></dl></div>
+      <div class="ticket"><div class="receipt-head"><span>電梯通關報告</span><b id="result-floor"></b></div><img id="badge" alt="結局徽章"><h2 id="headline"></h2><div id="tier"></div><p id="quote"></p><dl id="stats"></dl></div>
       <div class="controls"><div class="actions"><button id="restart" class="red"><svg><use href="#close-mark"/></svg>再關一次</button><button id="share" class="secondary share">複製戰績</button></div></div>
     </section>
-    <dialog id="instructions"><div class="manual"><div class="label-line"><span>操作手冊</span><i></i></div><h2>關門求生指南</h2><ol><li><b>連點關門</b>狂點按鈕或走廊。鍵盤可按空白鍵或輸入鍵。</li><li><b>卡住就連打</b>把擋門的包包、鞋子和公事包彈回去！</li><li><b>守住獨享空位</b>被擠進來三次就出局。壓線關門得分更高！</li></ol><button id="got-it" class="red">知道了</button></div></dialog>
+    <dialog id="instructions" aria-labelledby="manual-title"><div class="manual"><div class="label-line"><span>操作手冊</span><i></i></div><h2 id="manual-title">關門求生指南</h2><ol><li><b>連點關門</b>狂點按鈕或走廊。鍵盤可按空白鍵或輸入鍵。</li><li><b>卡住就連打</b>把擋門的包包、鞋子和公事包彈回去！</li><li><b>守住獨享空位</b>被擠進來三次就出局。壓線關門得分更高！</li></ol><button id="got-it" class="red">知道了</button></div></dialog>
+    <dialog id="credits" aria-labelledby="credits-title"><div class="manual"><h2 id="credits-title">素材來源</h2><dl class="credits-list">
+      <div><dt>角色模型 <b>CC0 1.0</b></dt><dd>遊戲女孩、白色仿生人 · mintdotgg</dd></div>
+      <div><dt>角色與怪物 <b>CC BY 4.0</b></dt><dd>HVGirl、雪怪、異形、大白鯊 · BabylonJS</dd></div>
+      <div><dt>舞者與飛鳥 <b>MIT</b></dt><dd>Michelle · Mixamo；鸛鳥 · mirada／ro.me。取自 Three.js 範例。</dd></div>
+      <div><dt>金屬與大理石貼圖 <b>CC0 1.0</b></dt><dd>Metal Plate、Marble 01 · Poly Haven</dd></div>
+      <div><dt>3D 引擎 <b>MIT</b></dt><dd>Three.js 0.170.0</dd></div>
+      </dl><a href="./CREDITS.md" target="_blank" rel="noopener">完整來源與授權 ↗</a><button id="close-credits" class="red">返回</button></div></dialog>
   </main>
   <script type="module" src="./game.js"></script>
 </body></html>

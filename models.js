@@ -1,199 +1,250 @@
-import * as T from './vendor/three.module.min.js';
+import * as T from 'three';
+import {GLTFLoader} from './vendor/GLTFLoader.js';
+import {DRACOLoader} from './vendor/DRACOLoader.js';
+import {clone} from './vendor/SkeletonUtils.js';
+import {RoundedBoxGeometry} from './vendor/RoundedBoxGeometry.js';
 
-const geo = {
-  box: new T.BoxGeometry(), ball: new T.SphereGeometry(1,16,12),
-  cap: new T.SphereGeometry(1,18,9,0,Math.PI*2,0,1.25),
-  tube: new T.CylinderGeometry(1,1,1,14), skirt: new T.CylinderGeometry(.58,1,1,14),
-  cone: new T.ConeGeometry(1,1,9), ring: new T.TorusGeometry(1,.16,6,16)
+// The source rigs' toes, eyes, shark jaw and stork bill all point along +Z.
+// Actors travel towards the camera on -Z. Keep this correction outside the rig.
+const profiles = {
+  hvgirl: [1.72, 'y'], 'gamer-girl': [1.72, 'y'], michelle: [1.72, 'y'],
+  android: [1.78, 'y'], yeti: [2.05, 'y'], alien: [1.98, 'y'],
+  shark: [2.2, 'z'], stork: [1.1, 'x']
 };
-const mats = new Map();
-export function paint(color) {
-  if (!mats.has(color)) mats.set(color,new T.MeshStandardMaterial({color,roughness:.77}));
-  return mats.get(color);
-}
-export function group(parent,x=0,y=0,z=0) {
-  const node = new T.Group(); parent.add(node); node.position.set(x,y,z); return node;
-}
-export function shape(parent,type,color,x,y,z,w,h,d,rx=0,ry=0,rz=0) {
-  const mesh=new T.Mesh(geo[type], typeof color==='object'?color:paint(color));
-  mesh.position.set(x,y,z);mesh.scale.set(w,h,d);mesh.rotation.set(rx,ry,rz);parent.add(mesh);return mesh;
-}
-// Bake rigid, solid-colour parts into one draw call. Animated joints and maps stay separate.
-const colored = new T.MeshStandardMaterial({vertexColors:true,roughness:.8});
-export function bake(node) {
-  const parts=node.children.filter(m=>m.isMesh && !m.material.map && m.material.isMeshStandardMaterial && !m.material.transparent && m.material!==colored);
-  if(parts.length<2)return;
-  const p=[],n=[],c=[],ind=[];const v=new T.Vector3(), normal=new T.Matrix3();
-  for(const m of parts){
-    m.updateMatrix();normal.getNormalMatrix(m.matrix);
-    const a=m.geometry.attributes, offset=p.length/3;
-    for(let i=0;i<a.position.count;i++){
-      v.fromBufferAttribute(a.position,i).applyMatrix4(m.matrix);p.push(v.x,v.y,v.z);
-      v.fromBufferAttribute(a.normal,i).applyMatrix3(normal).normalize();n.push(v.x,v.y,v.z);
-      c.push(m.material.color.r,m.material.color.g,m.material.color.b);
-    }
-    const index=m.geometry.index;
-    if(index)for(const id of index.array)ind.push(offset+id);
-    else for(let i=0;i<a.position.count;i++)ind.push(offset+i);
-    node.remove(m);
-  }
-  const g=new T.BufferGeometry();g.setIndex(ind);
-  for(const [name,array] of [['position',p],['normal',n],['color',c]])g.setAttribute(name,new T.Float32BufferAttribute(array,3));
-  g.userData.baked=true;node.add(new T.Mesh(g,colored));
-}
-export function disposeBaked(node){node.traverse(m=>{if(m.geometry?.userData.baked)m.geometry.dispose()});}
+const roles = {
+  ol: ['hvgirl','Walking',1.9], foot: ['gamer-girl','jog',1.1],
+  handbag: ['michelle','SambaDance',1.4], slide: ['gamer-girl','jog',1.2],
+  marathon: ['gamer-girl','jog',1], yeti: ['yeti','Idle',1.3],
+  android: ['android','jog',1.1], shark: ['shark','swimming',1],
+  stork: ['stork','storkFly_B_',1.2], alien: ['alien','TwoTargetBlend',1],
+  boss: ['michelle','SambaDance',.88]
+};
+const cache = new Map();
 
-const skin='#ffcdad', ivory='#fff7e5', ink='#332936';
-const phoneGlow=new T.MeshBasicMaterial({color:'#78fff1'});
-const faceCache=new Map();
-function face(mood,boss=false){
-  const key=mood+boss;if(faceCache.has(key))return faceCache.get(key);
-  const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;
-  const c=canvas.getContext('2d');c.fillStyle=skin;c.fillRect(0,0,512,256);
-  const oval=(x,y,rx,ry,col)=>{c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);c.fillStyle=col;c.fill()};
-  const line=(pts,col,width)=>{c.beginPath();c.moveTo(...pts[0]);for(const p of pts.slice(1))c.lineTo(...p);c.strokeStyle=col;c.lineWidth=width;c.lineCap='round';c.lineJoin='round';c.stroke()};
-  for(const side of [-1,1]){
-    const x=384+side*29;oval(x+side*10,155,12,5,'#f59788');
-    if(mood==='run'){
-      oval(x,129,13,18,ink);oval(x,132,10,13,'#92533c');oval(x,127,7,11,'#392f3b');
-      oval(x-4,121,4.4,5,'white');oval(x+4,135,2.4,2.6,'#fff1bb');
-      line([[x-side*11,121],[x,112],[x+side*12,114],[x+side*16,108]],ink,4);
-      line([[x-side*9,103],[x+side*6,boss?96:99],[x+side*11,101]],'#6a433c',3);
-      if(boss){c.strokeStyle=ink;c.lineWidth=3;c.strokeRect(x-17,109,34,34);}
-    }else if(mood==='shock')line([[x+side*9,115],[x-side*7,127],[x+side*10,137]],ink,4);
-    else {const pts=[];for(let a=0;a<12;a+=.3)pts.push([x+Math.cos(a)*a,yEye(a)]);function yEye(a){return 129+Math.sin(a)*a}line(pts,ink,3)}
+function normalize(gltf, name) {
+  const rig = gltf.scene;
+  rig.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(rig,true);
+  const [target,axis] = profiles[name];
+  const scale = target / box.getSize(new T.Vector3())[axis];
+  const center = box.getCenter(new T.Vector3());
+  const asset = new T.Group(), facing = new T.Group();
+  asset.add(facing);facing.add(rig);facing.rotation.y=Math.PI;
+  rig.position.set(-center.x*scale,-box.min.y*scale,-center.z*scale);
+  rig.scale.setScalar(scale);
+
+  rig.traverse(node => {
+    if (!node.isMesh) return;
+    if (node.isSkinnedMesh || node.morphTargetInfluences) node.frustumCulled = false;
+    for (const m of [].concat(node.material)) {
+      if (!m.isMeshStandardMaterial) continue;
+      m.roughness = Math.max(.2,m.roughness);
+      if (name === 'android') m.envMapIntensity = 1.35;
+    }
+  });
+  // Remove horizontal root travel in each pelvis parent's own coordinate frame.
+  // The gameplay runner owns travel. Keep the vertical component for footfalls.
+  for (const clip of gltf.animations) {
+    for (const track of clip.tracks) {
+      if (!/Hips\.position$/.test(track.name)) continue;
+      const hips = rig.getObjectByName(track.name.split('.')[0]);
+      if (!hips) continue;
+      const up = new T.Vector3(0,1,0).applyQuaternion(hips.parent.getWorldQuaternion(new T.Quaternion()).invert());
+      const delta = new T.Vector3();
+      for (let k=0;k<track.values.length;k+=3) {
+        delta.fromArray(track.values,k).sub(hips.position).projectOnVector(up).add(hips.position).toArray(track.values,k);
+      }
+    }
   }
-  if(boss&&mood==='run')line([[372,119],[396,119]],ink,3);
-  oval(384,159, mood==='run'?7:10,mood==='run'?7:12,'#7d3d44');oval(385,163,4,3,'#fa9b92');
-  const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;
-  const m=new T.MeshStandardMaterial({map:tex});faceCache.set(key,m);return m;
+  return {asset,clips:gltf.animations};
 }
-const looks={
-  ol:['#314d6a','#47312e'],foot:['#fa806e','#704539'],handbag:['#b292dd','#59394c'],
-  slide:['#71bda5','#554143'],bride:[ivory,'#e5b759'],vacuum:['#82bbd8','#ee93ae'],
-  box:['#eba457','#644138'],marathon:['#348e9a','#684635'],boss:['#654574','#38303e']
-};
-export function prop(parent,type){
-  const g=group(parent);
-  if(type==='handbag'||type==='boss'||type==='ol'){
-    const bag=type==='handbag', color=bag?'#ed76a5':type==='boss'?'#583c48':'#bb8f60';
-    shape(g,'ring',bag?'#f2ba66':color,0,.26,0,.16,.22,.065);
-    shape(g,'box',color,0,0,0,.56,.39,.22);
-    shape(g,'box',bag?'#f899b7':'#865c53',0,.09,-.12,.54,.15,.025);
-    shape(g,'box','#eeca73',0,.015,-.14,.09,.09,.03);
-  }else if(type==='foot'){
-    shape(g,'ball',skin,0,.08,0,.14,.17,.18);
-    shape(g,'ball','#e84e58',0,-.01,-.09,.17,.11,.31);
-    shape(g,'box','#9c394e',0,-.13,.1,.09,.18,.08);
-  }else{
-    shape(g,'box','#ce985f',0,0,0,.93,.74,.75);
-    shape(g,'box','#f0d198',0,.003,-.002,.18,.752,.758);
-    shape(g,'box','#fff4d6',.26,0,-.38,.25,.18,.012);
-    for(let i=0;i<5;i++)shape(g,'box',ink,.17+i*.04,0,-.39,.015,.09,.01);
-  }
-  bake(g);return g;
+
+export async function preloadModels(progress) {
+  const decoder = new DRACOLoader().setDecoderPath('./vendor/draco/').setWorkerLimit(2);
+  const loader = new GLTFLoader().setDRACOLoader(decoder);
+  const names = Object.keys(profiles);
+  let loaded = 0;
+  progress(0);
+  try {
+    await Promise.all(names.map(async name => {
+      const gltf = await loader.loadAsync('./models/'+name+'.glb');
+      cache.set(name,normalize(gltf,name));
+      progress(Math.round(++loaded*100/names.length));
+    }));
+  } finally { decoder.dispose(); }
 }
-const blobMat=(()=>{
-  const cv=document.createElement('canvas');cv.width=cv.height=64;const c=cv.getContext('2d');
-  const grad=c.createRadialGradient(32,32,2,32,32,32);grad.addColorStop(0,'rgba(49,58,54,.43)');grad.addColorStop(.65,'rgba(49,58,54,.22)');grad.addColorStop(1,'rgba(49,58,54,0)');c.fillStyle=grad;c.fillRect(0,0,64,64);
-  return new T.MeshBasicMaterial({map:new T.CanvasTexture(cv),transparent:true,depthWrite:false});
-})();
-const blobGeo=new T.PlaneGeometry(1.55,1.2);
-export function character(parent,type,variant=0){
-  const root=group(parent), doll=group(root), shadow=new T.Mesh(blobGeo,blobMat);shadow.rotation.x=-Math.PI/2;shadow.position.y=.018;root.add(shadow);
-  let head,headMesh,disc,veil,carry;const legs=[],arms=[],tails=[];
-  if(type==='goose'){
-    shape(doll,'ball',ivory,0,.65,.05,.49,.45,.69,-.16);
-    head=group(doll,0,.79,-.35);shape(head,'ball',ivory,0,.34,0,.145,.555,.17,-.23);
-    shape(head,'ball','#fffaf0',0,.75,-.13,.25,.25,.26);
-    shape(head,'ball','#f89a3f',0,.685,-.4,.16,.075,.22);
-    for(const i of [-1,1]){
-      shape(head,'ball',ink,i*.145,.79,-.326,.046,.057,.045);
-      const wing=group(doll,i*.35,.72,0);shape(wing,'ball','#eee9d5',i*.17,.025,.12,.32,.12,.44);arms.push(wing);
-      const leg=group(doll,i*.17,.36,0);shape(leg,'tube','#f29039',0,-.15,0,.042,.23,.04);shape(leg,'ball','#fa9435',0,-.27,-.09,.12,.06,.19);legs.push(leg);
-    }
-  }else{
-    let [outfit,hair]=looks[type];if(type==='marathon')outfit=['#f37a65','#79bfa2','#afa1de','#ecb751','#75afdc'][variant%5];
-    const dress=type==='bride',boss=type==='boss',vac=type==='vacuum';
-    if(vac){
-      disc=group(doll,0,.19,0);shape(disc,'tube','#455562',0,0,0,.73,.24,.73);shape(disc,'tube','#bad1c9',0,.14,0,.68,.06,.68);
-      shape(disc,'tube','#627580',.34,.2,.18,.16,.09,.16);
-      shape(disc,'box','#283f48',0,-.01,-.72,.34,.098,.035);
-      shape(disc,'box','#95e2dc',0,-.008,-.742,.16,.035,.015);
-      for(const i of [-1,1])shape(disc,'ball','#495964',i*.63,-.072,-.23,.26,.025,.07,0,i*.5);
-    }
-    const lift=vac?.24:0;
-    for(const i of [-1,1]){
-      const leg=group(doll,i*.2,.87+lift,0);shape(leg,'ball',skin,0,-.32,0,.115,.36,.125);
-      shape(leg,'ball',type==='foot'?'#cc4d51':type==='marathon'||dress?ivory:ink,0,-.62,-.074,.14,.098,.203);legs.push(leg);
-    }
-    if(type==='box'){carry=prop(doll,'box');carry.position.set(0,1.09,0);carry.scale.set(1.3,1.42,1.33);}
-    else{
-      shape(doll,'skirt',outfit,0,1.33+lift,0,.4,.66,.28);
-      shape(doll,'skirt',boss?'#483751':outfit,0,.91+lift,0,dress?.68:.45,.33,dress?.57:.31);
-      if(dress){
-        for(let j=0;j<3;j++){
-          const w=.86-j*.14,d=.72-j*.105,y=.44+j*.26;
-          shape(doll,'skirt',j%2?'#fff9f1':'#f2e3d9',0,y,0,w,.38,d);
-          shape(doll,'tube','#e5cfc2',0,y-.18,0,w,.035,d);
-        }
-        shape(doll,'tube','#f1afaf',0,1.14,0,.38,.12,.27);
-      }
-      if(type==='ol'||boss){
-        shape(doll,'cone',ivory,0,1.49,-.24,.16,.37,.04,0,0,Math.PI);
-        shape(doll,'box','#e3c76a',-.2,1.42,-.22,.13,.045,.024);
-        for(const side of [-1,1])shape(doll,'box',boss?'#93719c':'#5f7992',side*.109,1.5,-.242,.082,.27,.04,-.13,0,-side*.48);
-        for(const y of [1.28,1.15])shape(doll,'ball','#efd185',0,y,-.26,.032,.032,.018);
-      }
-      if(type==='marathon'){shape(doll,'box',ivory,0,1.34,-.245,.36,.21,.02);for(let k=0;k<2;k++)shape(doll,'box',ink,-.055+.12*k,1.34,-.26,.03,.12,.01)}
-    }
-    for(const i of [-1,1]){
-      const arm=group(doll,i*.35,1.54+lift,0);shape(arm,'ball',outfit,i*.055,-.11,0,.135,.195,.14);
-      shape(arm,'ball',skin,i*.085,-.31,-.055,.109,.18,.11);arms.push(arm);
-      if(i===1&&['ol','handbag','boss'].includes(type)){carry=prop(arm,type);carry.position.set(.08,-.55,-.05);carry.scale.setScalar(.79)}
-      if(i===-1&&boss){
-        arm.position.x=-.44;arm.rotation.x=2.52;shape(arm,'box','#263543',-.13,-.53,.06,.21,.39,.064);
-        shape(arm,'box',phoneGlow,-.13,-.53,.097,.167,.30,.014);
-      }
-      if(dress&&i===-1){shape(arm,'tube','#739469',0,-.39,-.14,.045,.4,.05,.7);
-        for(let k=0;k<7;k++)shape(arm,'ball',k%2?'#fa8e96':'#fbc861',Math.cos(k*2.4)*.15,-.34+.08*Math.cos(k),-.24+Math.sin(k)*.14,.13,.12,.13);}
-    }
-    head=group(doll,0,1.99+lift,0);
-    headMesh=shape(head,'ball',face('run',boss),0,0,-.025,.56,.57,.50);
-    shape(head,'ball',hair,0,.03,.145,.575,.55,.445);
-    shape(head,'cap',hair,0,.035,-.03,.577,.589,.525);
-    for(const i of [-1,1]){
-      shape(head,'ball',hair,i*.485,-.025,-.15,.117,.338,.167,0,0,i*.085);
-      shape(head,'ball',skin,i*.533,-.08,-.09,.095,.111,.08);
-    }
-    for(let j=0;j<4;j++)shape(head,'ball',hair,-.36+j*.225,.265+Math.abs(j-1.5)*.024,-.41+Math.abs(j-1.5)*.065,.161,.2,.091,0,.13*(j-1),-.53);
-    if(boss){shape(head,'ball',hair,-.16,.565,.16,.28,.26,.25);shape(head,'ball','#c49c70',-.25,.49,.025,.116,.06,.08)}
-    if(type==='foot'||type==='marathon')shape(head,'ball',hair,.34,.05,.38,.195,.38,.21,-.55,0,-.35);
-    if(type==='handbag'||type==='slide'||vac||type==='box'){
-      for(const i of [-1,1]){
-        const tail=group(head,i*.46,.17,.15);shape(tail,'ball',hair,i*.11,-.22,.03,.205,type==='handbag'?.58:.34,.22,0,0,i*.3);tails.push(tail);
-        if(type!=='handbag')shape(tail,'ball','#f8c56a',0,.015,-.035,.107,.11,.12);
-      }
-    }
-    if(type==='marathon')shape(head,'tube',outfit,0,.23,-.013,.53,.115,.477);
-    if(dress){veil=group(head,0,.37,.22);shape(veil,'ball','#f5eee5',0,-.51,.19,.68,.76,.16,-.29);bake(veil);
-      for(let j=-2;j<=2;j++)shape(head,'ball',ivory,j*.156,.48-Math.abs(j)*.055,-.235,.115,.102,.111);}
-    if(boss){for(let k=0;k<3;k++)shape(head,'box','#f26950',-.63-.08*Math.cos(k*1.3),.35+k*.085,0,.05,.13,.04,0,0,-.6+k*.6)}
+
+const materials = {};
+function material(key,color,roughness,metalness=0) {
+  return materials[key] ||= new T.MeshStandardMaterial({color,roughness,metalness});
+}
+const objects = new Map();
+let leatherGrain;
+function leather(type) {
+  if(!leatherGrain){
+    const size=96,data=new Uint8Array(size*size);
+    for(let i=0;i<data.length;i++)data[i]=90+Math.random()*112;
+    leatherGrain=new T.DataTexture(data,size,size,T.RedFormat);
+    leatherGrain.wrapS=leatherGrain.wrapT=T.RepeatWrapping;
+    leatherGrain.repeat.set(2,2);leatherGrain.magFilter=T.LinearFilter;leatherGrain.needsUpdate=true;
   }
-  for(const node of [doll,head,...legs,...arms,...tails,disc].filter(Boolean))bake(node);
-  const baseScale=type==='boss'?1.3:type==='goose'?1.18:1.09;root.scale.setScalar(baseScale);
-  return {root,doll,shadow,carry,expression(m){if(headMesh)headMesh.material=face(m,type==='boss')},
-    animate(t,r){
-      const stride=t*(type==='goose'?14:11.8)+variant*2.35,s=Math.sin(stride);
-      const slide=type==='slide'&&r.z<11;
-      legs.forEach((l,i)=>l.rotation.x=slide?.12-i*.32:(i?1:-1)*s*(type==='vacuum'?.32:type==='bride'?.36:.84));
-      arms.forEach((a,i)=>{if(type==='goose')a.rotation.z=(i?1:-1)*(.4+.8*s);else if(!(type==='boss'&&i===0))a.rotation.x=(i?-1:1)*s*.8-.24});
-      for(const tail of tails)tail.rotation.x=s*.17;
-      head.rotation.z=s*.048;
-      if(type==='goose'){head.scale.y=1+.16*s;head.rotation.y=.19*Math.sin(t*3+variant)}
-      if(disc)disc.rotation.y=t*8;
-      if(veil)veil.rotation.x=-.10+.16*s;
-      doll.rotation.x=slide?1.13:.07;doll.rotation.y=slide?.7:type==='goose'?.21*Math.sin(t*2+variant):0;doll.position.y=slide?.29:(type==='goose'||type==='vacuum'?0:-.15)+Math.abs(s)*.08;
-      doll.rotation.z=slide?-.39+.05*s:s*.045;shadow.scale.setScalar(1-Math.abs(s)*.05);
-    }};
+  const m=material(type,type==='handbag'?0x542b25:0x201d21,type==='foot'?.24:.46);
+  m.bumpMap=leatherGrain;m.bumpScale=.0007;
+  return m;
+}
+function propTemplate(type) {
+  const g = new T.Group();
+  const hide = type==='phone'?null:leather(type);
+  const gold = material('gold',0xc4a15c,.22,.86);
+  const trim = material('trim',0x352a28,.48);
+  function mesh(geo,mat,x,y,z) {
+    const m=new T.Mesh(geo,mat);m.position.set(x,y,z);g.add(m);return m;
+  }
+  function box(w,h,d,r,mat,x,y,z) {
+    return mesh(new RoundedBoxGeometry(w,h,d,2,r),mat,x,y,z);
+  }
+  if (type === 'phone') {
+    box(.082,.16,.014,.007,gold,0,0,0);
+    box(.074,.149,.015,.006,new T.MeshStandardMaterial({color:0x292837,emissive:0x568ac0,emissiveIntensity:1.3}),0,0,0);
+    mesh(new T.SphereGeometry(.009,10,8),trim,-.022,.058,.008);
+  } else if (type === 'foot') {
+    const toe = mesh(new T.SphereGeometry(1,24,14),hide,0,.028,-.068);
+    toe.scale.set(.058,.038,.105);
+    box(.093,.018,.205,.008,material('sole',0x8d1b1c,.32),0,.067,.032).rotation.x=-.54;
+    box(.088,.015,.191,.007,trim,0,.078,.031).rotation.x=-.54;
+    const cup=mesh(new T.SphereGeometry(1,20,12),hide,0,.139,.09);
+    cup.scale.set(.05,.055,.05);
+    mesh(new T.CylinderGeometry(.019,.007,.138,14),hide,0,.068,.101);
+    const collar=new T.CatmullRomCurve3([[-.045,.145,.09],[-.047,.18,.12],[0,.195,.132],[.047,.18,.12],[.045,.145,.09]].map(v=>new T.Vector3(...v)));
+    mesh(new T.TubeGeometry(collar,15,.007,8,false),gold,0,0,0);
+    g.scale.setScalar(1.55);
+  } else {
+    const w=type==='boss'?.48:.38,h=type==='boss'?.32:.27,d=.14;
+    const body=box(w,h,d,type==='boss'?.017:.04,hide,0,0,0);
+    if(type==='handbag'){
+      const vertices=body.geometry.attributes.position;
+      for(let i=0;i<vertices.count;i++){
+        const inset=(vertices.getY(i)/h+.5)*.18;
+        vertices.setX(i,vertices.getX(i)*(1-inset));
+      }
+      body.geometry.computeVertexNormals();
+    }
+    box(w*(type==='boss'?.98:.85),h*.53,.026,.012,hide,0,h*.22,-d/2);
+    box(w*.86,.006,.01,.003,trim,0,-.01,-d/2-.012);
+    for(const side of [-1,1]){
+      box(.018,h*.84,.012,.004,trim,side*w*.35,-.006,-d/2-.006);
+      box(.021,.027,.016,.004,gold,side*w*.35,h*.17,-d/2-.019);
+    }
+    for (const x of type==='boss'?[-w*.28,w*.28]:[0])
+      box(.047,.035,.019,.005,gold,x,.012,-d/2-.022);
+    const curve=new T.CatmullRomCurve3([[-.09,h/2,0],[-.075,h/2+.08,0],[.075,h/2+.08,0],[.09,h/2,0]].map(v=>new T.Vector3(...v)));
+    mesh(new T.TubeGeometry(curve,18,.012,8,false),trim,0,0,0);
+    for(const x of [-.09,.09])box(.03,.024,.03,.004,gold,x,h/2,0);
+  }
+  return g;
+}
+export function prop(type) {
+  if(!objects.has(type))objects.set(type,propTemplate(type));
+  return objects.get(type).clone();
+}
+
+// SambaDance contains full turns. Keep the authored steps and upper-body motion
+// while steering the pelvis down the corridor throughout the loop.
+function faceCorridor(figure) {
+  const hips=figure.getObjectByName('mixamorigHips');
+  const across=figure.getObjectByName('mixamorigLeftUpLeg').position.clone()
+    .sub(figure.getObjectByName('mixamorigRightUpLeg').position).normalize();
+  const basis=new T.Quaternion(),rotation=new T.Quaternion(),axis=new T.Vector3();
+  return ()=>{
+    figure.getWorldQuaternion(basis).invert();
+    hips.getWorldQuaternion(rotation).premultiply(basis);
+    axis.copy(across).applyQuaternion(rotation);
+    const turn=Math.atan2(axis.z,-axis.x);
+    figure.rotation.y=-turn+.18*Math.sin(turn);
+  };
+}
+
+// Aim Michelle's animated right arm at the handset while keeping the dance footwork.
+function phonePose(figure,doll,phone) {
+  const arm=figure.getObjectByName('mixamorigRightArm'),forearm=figure.getObjectByName('mixamorigRightForeArm');
+  const hand=figure.getObjectByName('mixamorigRightHand');
+  const wrist=new T.Vector3(),shoulder=new T.Vector3(),elbow=new T.Vector3();
+  const axis=new T.Vector3(),outward=new T.Vector3(),local=new T.Vector3(),rest=new T.Vector3(),turn=new T.Quaternion();
+  function aim(bone,child,target){
+    bone.worldToLocal(local.copy(target)).normalize();
+    turn.setFromUnitVectors(rest.copy(child.position).normalize(),local);
+    bone.quaternion.multiply(turn);
+  }
+  return ()=>{
+    phone.getWorldPosition(wrist);
+    arm.getWorldPosition(shoulder);forearm.getWorldPosition(elbow);hand.getWorldPosition(local);
+    const upper=shoulder.distanceTo(elbow),lower=elbow.distanceTo(local);
+    axis.subVectors(wrist,shoulder);
+    const reach=T.MathUtils.clamp(axis.length(),Math.abs(upper-lower)+.0001,upper+lower-.0001);
+    axis.normalize();
+    outward.set(.65,-1,.10).transformDirection(doll.matrixWorld);
+    outward.addScaledVector(axis,-outward.dot(axis)).normalize();
+    const along=(upper*upper+reach*reach-lower*lower)/(2*reach);
+    elbow.copy(shoulder).addScaledVector(axis,along).addScaledVector(outward,Math.sqrt(Math.max(0,upper*upper-along*along)));
+    aim(arm,forearm,elbow);aim(forearm,hand,wrist);
+  };
+}
+
+export function character(type,index) {
+  const [model,main,rate]=roles[type];
+  const {asset,clips}=cache.get(model);
+  const root=new T.Group(), doll=new T.Group(), figure=clone(asset);
+  root.add(doll);doll.add(figure);
+  const mixer=new T.AnimationMixer(figure);
+  const steer=model==='michelle'?faceCorridor(figure):null;
+  let action;
+  function play(name,speed) {
+    if(action?.getClip().name===name)return;
+    const next=mixer.clipAction(T.AnimationClip.findByName(clips,name));
+    action?.fadeOut(.14);next.reset().setEffectiveTimeScale(speed).fadeIn(.14).play();action=next;
+  }
+  play(main,rate);
+  mixer.update(.15+index*.13);
+  // Props use metre-sized siblings of the rig so source bone scales never distort them.
+  const bindings=[];
+  function attach(kind,boneName,offset) {
+    const item=prop(kind);doll.add(item);
+    bindings.push({item,bone:figure.getObjectByName(boneName),offset:new T.Vector3(...offset)});
+    return item;
+  }
+  let carry=null;
+  if(type==='boss'||type==='handbag')carry=attach(type,'mixamorigLeftHand',[0,-.18,0]);
+  let holdPhone;
+  if(type==='boss'){
+    const phone=attach('phone','mixamorigHead',[.12,.095,-.025]);
+    phone.rotation.z=-.12;phone.rotation.y=.94;
+    holdPhone=phonePose(figure,doll,phone);
+  }
+  const point=new T.Vector3();
+  function animate(dt,t,r,jamming) {
+    let clip=main;
+    if(type==='foot'&&jamming)clip='kick-roundhouse';
+    if(type==='slide'&&r.z<8)clip='jump-2';
+    if(type==='shark'&&(jamming||r.z<4))clip='bite';
+    if(type==='android'&&r.z>12)clip='moonwalk';
+    play(clip,clip===main?rate:1);
+    mixer.update(dt);
+    const beat=t*9+index;
+    figure.position.y=type==='stork'?1.54+.20*Math.sin(t*3+index*1.9):
+      type==='shark'?1.15+.07*Math.sin(t*3):
+      type==='yeti'?.105*Math.abs(Math.sin(t*4)):
+      type==='handbag'||type==='boss'?.045*Math.abs(Math.sin(beat)):0;
+    figure.rotation.z=(type==='yeti'?.055:type==='stork'?.12:0)*Math.sin(type==='yeti'?t*4:t*2+index);
+    if(type==='slide'&&r.z<8)figure.rotation.x=-.27;
+    else figure.rotation.x=0;
+    steer?.();
+    for(const {item,bone,offset} of bindings) {
+      bone.getWorldPosition(point);doll.worldToLocal(point);item.position.copy(point).add(offset);
+    }
+    holdPhone?.();
+  }
+  return {root,doll,carry,animate,bounce:0,dispose(){
+    mixer.stopAllAction();mixer.uncacheRoot(figure);
+    figure.traverse(n=>{if(n.isSkinnedMesh)n.skeleton.dispose()});
+  }};
 }
