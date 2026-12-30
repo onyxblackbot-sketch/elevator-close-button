@@ -1,209 +1,147 @@
-(() => {
-  'use strict';
-  const R = window.ElevatorRules, audio = window.ElevatorAudio;
-  const $ = id => document.getElementById(id);
-  const preset = new URLSearchParams(location.search).get('seed');
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const actors = $('actors'), scene = $('scene'), avatar = $('avatar');
-  let session, previous = null, effectUntil = 0, lineUntil = 0, lineNote;
-  let messages = [], nextMessage = 0, lastSpeaker = null;
-  const nodes = new Map();
-  function fit() {
-    const height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    document.documentElement.style.setProperty('--app-h', height + 'px');
+import {fresh,enter,push,tick,floors,titles} from './rules.js';
+import {makeScene} from './scene3d.js';
+import * as audio from './audio.js';
+
+const byId=id=>document.getElementById(id);
+const cab=document.querySelector('.cab'), stage=byId('stage'), press=byId('press'), manual=byId('instructions');
+let s=fresh(),view,heldBy=null,previous=0,burstUntil=0,bubbleUntil=0,flash=0,pressUntil=0,nextHonk=0,summary='',shareReset;
+function fit(){document.documentElement.style.setProperty('--app-h',(window.visualViewport?.height||window.innerHeight)+'px')}
+fit();window.visualViewport?.addEventListener('resize',fit);window.addEventListener('resize',fit);
+function screen(name){
+  cab.dataset.screen=name;for(const id of ['title','play','result'])byId(id).hidden=id!==name;
+}
+function muteIcon(){
+  const btn=byId('mute');btn.querySelector('use').setAttribute('href',audio.silent()?'#muted':'#volume');
+  btn.setAttribute('aria-label',audio.silent()?'開啟音效':'靜音');btn.setAttribute('aria-pressed',String(audio.silent()));
+}
+muteIcon();byId('mute').onclick=()=>{audio.unlock();audio.toggle();muteIcon();audio.play('tap')};
+byId('help').onclick=()=>manual.showModal();byId('got-it').onclick=()=>manual.close();
+function bubble(text,duration=1.3){
+  byId('bubble').textContent=text;byId('bubble').hidden=false;bubbleUntil=s.clock+duration;
+}
+function burst(text,duration=.72,danger=false){
+  const node=byId('burst');node.textContent=text;node.classList.toggle('danger',danger);node.hidden=false;burstUntil=s.clock+duration;
+}
+function text(id,value){const node=byId(id),v=String(value);if(node.textContent!==v)node.textContent=v}
+function hud(){
+  const opening=s.phase==='opening';
+  press.classList.toggle('opening',opening);
+  text('button-caption',opening?'開門中 ⋯ '+Math.max(1,Math.ceil(3.1-s.age)):s.phase==='slam'?'已鎖門':s.phase==='barge'?'被擠進來了':'狂點關門');
+  const n=Math.round(s.doorClose*100);
+  text('percent',n+'%');byId('fill').style.transform='scaleX('+s.doorClose.toFixed(3)+')';
+  byId('jam').hidden=!s.jammed;if(s.jammed)text('jam','⚠️ 卡住了！狂點彈飛！(剩 '+s.jamTapsLeft+' 下)');
+  text('denied',String(s.deniedCount).padStart(2,'0'));text('combo','連擊 × '+s.combo);
+  const hearts=byId('hearts');
+  if(hearts.dataset.lives!==String(s.lives)){
+    hearts.dataset.lives=s.lives;hearts.setAttribute('aria-label','剩 '+s.lives+' 格');
+    hearts.innerHTML=[0,1,2].map(i=>'<svg class="'+(i>=s.lives?'lost':'')+'"><use href="#heart"/></svg>').join('');
   }
-  fit();
-  window.addEventListener('resize', fit);
-  if (window.visualViewport) {
-    visualViewport.addEventListener('resize', fit);
-    visualViewport.addEventListener('scroll', fit);
-  }
-  const path = (type, angry = false) => 'assets/char-' + type + (angry ? '-angry' : '') + '.webp';
-  const assets = ['assets/bg-corridor.webp', ...Object.keys(R.people).flatMap(type => [path(type), path(type,true)])];
-  const images = assets.map(src => {
-    const img = new Image(); img.src = src; return img;
-  });
-  const ready = Promise.all(images.map(img => img.decode()));
-  for (const id of ['start','help-start']) $(id).disabled = true;
-  ready.then(() => {
-    for (const id of ['start','help-start']) $(id).disabled = false;
-  }).catch(() => { $('system-status').textContent = '圖片讀取失敗'; });
-  function screen(name) {
-    document.body.dataset.screen = name;
-    for (const section of document.querySelectorAll('.station')) section.hidden = section.id !== name + '-section';
-    $('system-status').textContent = {title:'待機中',help:'操作指南',play:'運行中',result:'已到站'}[name];
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  }
-  function soundIcon() {
-    $('mute').querySelector('use').setAttribute('href', audio.muted ? '#silent' : '#sound');
-    $('mute').setAttribute('aria-pressed', String(audio.muted));
-    $('mute').setAttribute('aria-label', audio.muted ? '開啟聲音' : '靜音');
-    $('mute').title = $('mute').getAttribute('aria-label');
-  }
-  soundIcon();
-  document.addEventListener('pointerdown',audio.unlock,{capture:true,once:true});
-  document.addEventListener('keydown',audio.unlock,{capture:true,once:true});
-  function action(id, fn) {
-    $(id).addEventListener('click', () => { audio.unlock(); audio.play('tap'); fn(); });
-  }
-  $('mute').addEventListener('click', () => { audio.unlock(); audio.toggle(); soundIcon(); audio.play('tap'); });
-  action('help', () => screen('help'));
-  action('back', () => screen('title'));
-  action('home', () => {session = null; screen('title');});
-  for (const id of ['start','help-start','again']) action(id, start);
-  function start() {
-    previous = null;
-    session = R.create(preset ?? Date.now());
-    effectUntil = 0; lineUntil = 0; clearLine(); messages = []; nextMessage = 0;
-    $('effect').textContent = '';
-    screen('play'); render();
-  }
-  function input(name) {
-    if (document.body.dataset.screen !== 'play') return;
-    R[name](session); render();
-  }
-  action('close', () => input('close'));
-  action('open', () => input('open'));
-  function say(speaker, quote, type, angry = false) {
-    $('speaker').textContent = speaker;
-    $('quote').textContent = quote;
-    const key = type ? path(type, angry) : 'lift';
-    if (lastSpeaker === key) return;
-    lastSpeaker = key;
-    avatar.replaceChildren();
-    if (type) {
-      const img = new Image(); img.src = key; img.alt = ''; avatar.append(img);
-    } else {
-      const icon = document.createElementNS(svgNS,'svg'), use = document.createElementNS(svgNS,'use');
-      use.setAttribute('href','#lift'); icon.append(use); avatar.append(icon);
-    }
-  }
-  function clearLine() { if (lineNote) { lineNote.remove(); lineNote = null; } }
-  function showLine() {
-    clearLine();
-    lineNote = document.createElement('div'); lineNote.className = 'line-note';
-    const from = document.createElement('b'); from.textContent = '小美傳來訊息';
-    lineNote.append(from,'你按關門的手速比回我快。');
-    scene.append(lineNote); lineUntil = session.elapsed + 3.4;
-  }
-  function effect(text, duration, shake = false) {
-    $('effect').textContent = text; effectUntil = session.elapsed + duration;
-    if (shake) {
-      scene.classList.remove('shake'); void scene.offsetWidth; scene.classList.add('shake');
-    }
-  }
-  function runners() {
-    actors.replaceChildren(); nodes.clear();
-    for (const a of session.actors) {
-      const node = document.createElement('div');
-      node.className = 'runner'; node.dataset.type = a.type;
-      const img = new Image(); img.src = path(a.type); img.alt = '';
-      const tag = document.createElement('b'); tag.textContent = R.people[a.type].name;
-      node.append(img,tag); actors.append(node); nodes.set(a.id,node);
-    }
-  }
-  function pushMessage(type, field) {
-    messages.push([R.people[type].name,R.people[type][field],type,field === 'angry']);
-  }
-  function events() {
-    for (const {kind,type} of session.events.splice(0)) {
-      switch (kind) {
-        case 'arrival':
-          messages = []; nextMessage = session.elapsed + .45;
-          runners(); audio.play('open'); audio.play('arrival'); effect('叮咚！',.65);
-          say('電梯廣播',session.actors.length ? '有人跑過來了！' : '這層沒人，關門吧。');
-          if (session.stats.geese) {audio.play('honk'); effect('呱！',.8,true);}
-          break;
-        case 'appear': pushMessage(type,'call'); break;
-        case 'open': audio.play('open'); messages = []; say('電梯廣播','門開了，快進來！'); break;
-        case 'close': audio.play('close'); break;
-        case 'board':
-          pushMessage(type,'thanks');
-          if (type === 'goose') {audio.play('honk'); effect('呱！',.85,true);}
-          break;
-        case 'block': case 'pinch':
-          messages = []; say(R.people[type].name,R.people[type].angry,type,true);
-          if (kind === 'pinch') {audio.play('pinch');effect('夾到了！',.95,true);}
-          break;
-        case 'miss':
-          if (type === 'friend') showLine();
-          pushMessage(type,'angry'); break;
-        case 'ride':
-          if (!messages.length) messages.push(['電梯廣播','門關好，上樓囉。']);
-          break;
-        case 'jam':
-          messages = []; say('電梯警報','請勿連續按壓');
-          audio.play('jam');effect('請勿連續按壓',R.JAM,true);break;
-        case 'resume': say('電梯廣播','修好了，手指放鬆。');break;
-        case 'honk': audio.play('honk'); effect('呱！',.65,true);break;
-        case 'end':
-          audio.play('end'); result(); break;
+}
+const quotes={dictator:'你守住了空位，也空出了工位。',fired:'你關門的速度，比離職手續還快。',diplomat:'你只留了一格，剛好放得下考績。',sardine:'你搭的是電梯，還是沙丁魚罐頭？',saint:'你的一小步，是全辦公室的一大步。'};
+function result(){
+  heldBy=null;screen('result');const fired=s.bossOutcome==='slammed';
+  byId('badge').src='./assets/result-'+(fired?'fired':'dictator')+'.webp';
+  const headline='今天你拒絕了 '+s.deniedCount+' 個人！',outcome=fired?'已被開除':s.bossOutcome==='entered'?'求生欲滿點社畜':'尚未遇見';
+  text('headline',headline);text('result-floor',String(s.floor).padStart(2,'0')+' F');
+  text('tier',titles[s.endingId]);text('quote',quotes[s.endingId]);
+  byId('stats').innerHTML=[['最高連擊',s.maxCombo+' 連'],['極限壓線',s.closeCalls+' 次'],['到達樓層',s.floor+' 樓'],['上司結局',outcome]].map(([key,val])=>'<div><dt>'+key+'</dt><dd>'+val+'</dd></div>').join('');
+  summary='《電梯關門鍵 3D：誰也別想上來》\n'+headline+'\n'+titles[s.endingId]+'｜'+s.floor+' 樓｜最高 '+s.maxCombo+' 連｜極限壓線 '+s.closeCalls+' 次｜上司結局：'+outcome+'｜得分 '+s.score;
+  text('share','複製戰績');audio.play(fired?'fired':'victory');
+}
+const ejected={foot:'鞋子比我先下班！',handbag:'我的包有回程票？！',box:'退貨免運？！',boss:'這筆算你的。'};
+function events(){
+  for(const e of s.events.splice(0)){
+    switch(e.kind){
+      case 'wave':{
+        const w=floors[s.waveIndex];heldBy=null;flash=0;
+        screen('play');view.resize();view.wave(s);
+        text('wave-no',s.floor+'F');text('wave-title',w.name);text('led-num',String(s.floor).padStart(2,'0'));
+        document.querySelector('.stage-label').classList.toggle('boss',s.floor===10);
+        byId('burst').hidden=true;bubble(w.call,s.phase==='opening'?2.8:1.7);
+        text('hint',s.floor===1?'連點按鈕或畫面':'壓線關門有加分');
+        if(s.floor===10){audio.play('siren');burst('警報！上司來電！',1.4,true)}
+        else if(s.floor===8){audio.play('honk');nextHonk=s.clock+1.4}
+        else audio.play('motor');
+        break;
       }
+      case 'tap':audio.play('tap',.92+e.rapid*.9);view.tap(false,s.doorClose);break;
+      case 'jam':view.wedgeStart(e.type,e.index,e.z);audio.play('jam');bubble(e.type==='boss'?'公事包先開會。':'先借我卡一下！',1);break;
+      case 'clank':view.tap(true,s.doorClose);audio.play('jam',1.04+(5-s.jamTapsLeft)*.09);break;
+      case 'eject':view.eject();view.bounce(e.index,s.runners[e.index]);audio.play('whoosh');audio.play('bonk');bubble(ejected[e.type]);burst('彈飛！',.38);break;
+      case 'bounce':view.bounce(e.index,s.runners[e.index]);audio.play('bonk');break;
+      case 'recover':view.recover(e.index);break;
+      case 'slam':heldBy=null;view.impact();audio.play('slam');flash=e.close?.86:.60;
+        burst(e.close?'極限壓線！':'關門成功！',e.close?.93:.67);
+        bubble(s.floor===10?'明天不用來了。':s.floor===8?'嘎——？！':e.close?'我的瀏海先進去了！':'我按的是開門耶！',.96);
+        text('hint',e.close?'極限關門！加 250 分':'拒絕成功');break;
+      case 'barge':heldBy=null;view.impact();audio.play('ding');burst('被擠進來了！',.7);
+        bubble(s.floor===10?'考績的事，裡面談。':s.floor===8?'嘎！借過！':s.floor%2?'謝謝你等我～':'借過一下喔～',1.1);break;
+      case 'travel':view.setFloor(s.floor+1);text('led-num',String(s.floor+1).padStart(2,'0'));audio.play('motor',1.15);break;
+      case 'result':result();break;
     }
   }
-  const lanes = [[50],[28,72],[18,50,82]];
-  function render() {
-    events();
-    if (session.screen === 'result') return;
-    if (messages.length && !session.jam && session.elapsed >= nextMessage) {
-      say(...messages.shift()); nextMessage = session.elapsed + 1.1;
-    }
-    if (lineNote && session.elapsed > lineUntil) clearLine();
-    if (session.elapsed > effectUntil) $('effect').textContent = '';
-    const closed = session.door === 'closed';
-    $('system-status').textContent = session.jam ? '暫停中' : closed ? '上樓中' : '停靠中';
-    $('time').textContent = R.clock(session.time);
-    $('pop').textContent = session.popularity;
-    $('floor').textContent = session.floor;
-    $('floor-led').textContent = String(session.floor).padStart(2,'0');
-    $('close').disabled = $('open').disabled = closed || session.jam > 0;
-    scene.style.setProperty('--slide', session.openness * 100 + '%');
-    for (const a of session.actors) {
-      const node = nodes.get(a.id);
-      node.hidden = a.status === 'waiting' || a.status === 'boarded' || closed;
-      if (node.hidden) continue;
-      const angry = a.status === 'pinched' || a.status === 'blocked';
-      if (angry !== node.classList.contains('angry')) {
-        node.classList.toggle('angry',angry);
-        node.firstChild.src = path(a.type,angry);
-      }
-      const p = a.progress;
-      const lane = lanes[session.actors.length - 1][a.id];
-      node.style.setProperty('--lane',(50 + (lane - 50) * (.57 + .43 * p)) + '%');
-      node.style.setProperty('--size',(20 + p * p * 66) * (a.type === 'goose' ? .65 : 1) + '%');
-      node.style.setProperty('--feet',(35 - 33 * p) + '%');
-      node.style.setProperty('--depth',Math.round(p * 15) + 2);
-    }
-  }
-  function result() {
-    $('rank').textContent = session.ending.title; $('verdict').textContent = session.ending.line;
-    $('stamp').textContent = session.ending.grade;
-    $('result-time').textContent = R.clock(session.time); $('result-pop').textContent = session.popularity + '／100';
-    $('result-pinch').textContent = session.stats.pinched + ' 人'; $('result-geese').textContent = session.stats.geese + ' 隻';
-    screen('result');
-  }
-  function frame(now) {
-    if (document.body.dataset.screen === 'play' && !document.hidden) {
-      if (previous !== null) R.advance(session,Math.min((now - previous) / 1000,.25));
-      render(); previous = now;
-    } else previous = null;
-    requestAnimationFrame(frame);
-  }
-  document.addEventListener('visibilitychange', () => {previous = null;});
-  requestAnimationFrame(frame);
-  window.__elev = {
-    state() {
-      const s = session;
-      return {screen:document.body.dataset.screen, seed:s?.seed ?? preset, floor:s?.floor ?? 0,
-        time:s?.time ?? R.START, clock:R.clock(s?.time ?? R.START), popularity:s?.popularity ?? 50,
-        door:s?.door ?? 'closed', openness:s?.openness ?? 0, jam:s?.jam ?? 0,
-        actors:(s?.actors || []).map(({type,progress,status}) => ({type,progress,status})),
-        stats:{...(s?.stats || {})}, ending:s?.ending ? {...s.ending} : null};
-    },
-    advance(seconds) {
-      if (session?.screen === 'play') {R.advance(session,seconds); render(); previous = null;}
-      return this.state();
-    },
-    close:() => input('close'), open:() => input('open'), ready
+}
+const ready=makeScene(byId('scene')).then(v=>{view=v;view.frame(0,s)}).catch(error=>{
+  byId('start').textContent='請啟用 3D 顯示';byId('start').disabled=true;throw error;
+});
+function begin(idx=0){
+  audio.unlock();const run=()=>{
+    if(manual.open)manual.close();clearTimeout(shareReset);s=fresh();previous=0;pressUntil=0;heldBy=null;enter(s,idx);events();hud();view.frame(0,s);
   };
-})();
+  if(view)run();else return ready.then(run);
+}
+function tap(){
+  if(!view||s.screen!=='play'||s.phase!=='run')return;
+  audio.unlock();push(s);pressUntil=s.clock+.076;events();hud();
+}
+function down(e){
+  if(e.button!==0||!e.isPrimary||heldBy!==null||s.phase!=='run')return;
+  e.preventDefault();heldBy=e.pointerId;e.currentTarget.setPointerCapture?.(e.pointerId);tap();
+}
+for(const node of [stage,press]){
+  node.addEventListener('pointerdown',down);
+  node.oncontextmenu=e=>e.preventDefault();
+  node.addEventListener('lostpointercapture',e=>{if(heldBy===e.pointerId)heldBy=null});
+}
+function release(e){if(e.pointerId===heldBy)heldBy=null}
+window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release);
+press.addEventListener('click',e=>{if(e.detail===0)tap()});
+byId('start').onclick=()=>begin();byId('restart').onclick=()=>begin();
+document.addEventListener('keydown',e=>{
+  if(!['Space','Enter'].includes(e.code)||manual.open)return;
+  if(document.activeElement?.tagName==='BUTTON'&&document.activeElement!==press&&s.screen!=='play')return;
+  if(e.target===byId('mute'))return;
+  e.preventDefault();if(e.repeat)return;
+  if(s.screen==='play'){if(heldBy===null){heldBy=e.code;tap()}}
+  else if(s.screen==='title'||s.screen==='result')begin();
+});
+window.addEventListener('keyup',e=>{if(e.code===heldBy)heldBy=null});
+window.addEventListener('blur',()=>{heldBy=null});document.addEventListener('visibilitychange',()=>{previous=0;heldBy=null});
+byId('share').onclick=async()=>{
+  let copied=false;
+  try{await navigator.clipboard.writeText(summary);copied=true}catch{
+    const area=document.createElement('textarea');area.value=summary;area.style.cssText='position:fixed;inset:0;opacity:0;pointer-events:none';document.body.append(area);area.select();
+    try{copied=document.execCommand('copy')}catch{}area.remove();
+  }
+  text('share',copied?'已複製！':'複製失敗');clearTimeout(shareReset);shareReset=setTimeout(()=>text('share','複製戰績'),1600);
+};
+function render(now){
+  const dt=previous?Math.min(.16,Math.max(0,(now-previous)/1000)):0;previous=now;
+  if(view&&s.screen==='play'&&!document.hidden){
+    const slow=s.slow>0?.22:1;let left=dt;
+    while(left>0){const step=Math.min(left,1/60);tick(s,step,heldBy!==null);events();left-=step}
+    if(s.screen==='play'){
+      if(s.floor===8&&s.phase==='run'&&s.clock>=nextHonk){audio.play('honk',.92+Math.random()*.23);nextHonk=s.clock+1.3}
+      if(s.clock>=burstUntil)byId('burst').hidden=true;
+      if(s.clock>=bubbleUntil)byId('bubble').hidden=true;
+      flash=Math.max(0,flash-dt*3.8);byId('flash').style.opacity=flash;
+      press.classList.toggle('pressed',s.clock<pressUntil);
+      view.frame(dt*slow,s);hud();
+    }
+  }
+  requestAnimationFrame(render);
+}
+window.__elev3d={ready,state:()=>({
+  screen:s.screen,waveIndex:s.waveIndex,floor:s.floor,doorClose:s.doorClose,jammed:s.jammed,jamTapsLeft:s.jamTapsLeft,deniedCount:s.deniedCount,combo:s.combo,maxCombo:s.maxCombo,closeCalls:s.closeCalls,lives:s.lives,bossOutcome:s.bossOutcome,endingId:s.endingId,runners:s.runners.map(r=>({...r})),canvasOk:!!view?.ok,phase:s.phase,score:s.score
+}),start:()=>begin(),tap,restart:()=>begin(),jumpToWave:idx=>begin(Math.min(9,Math.max(0,Number.isFinite(idx)?Math.trunc(idx):0)))};
+requestAnimationFrame(render);

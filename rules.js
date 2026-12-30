@@ -1,201 +1,119 @@
-(function (root, factory) {
-  const rules = factory();
-  if (typeof module === 'object' && module.exports) module.exports = rules;
-  if (typeof window !== 'undefined') root.ElevatorRules = rules;
-})(typeof window === 'undefined' ? globalThis : window, function () {
-  'use strict';
-  const START = 8 * 3600 + 50 * 60;
-  const DEADLINE = 9 * 3600;
-  const RATE = 6.25;
-  const FLOORS = 9;
-  const CLOSE = 1.2;
-  const OPEN = 0.85;
-  const TRAVEL = 3.6;
-  const JAM = 2.7;
-  const BEST = 68;
-  // Speed is the fraction of a corridor traversed per real second.
-  const people = {
-    boss: {name:'女上司', speed:.19, yes:10, no:-23, call:'等等，順便報一下進度。', angry:'很好，我記下來了。', thanks:'今天考績，先加一分。'},
-    delivery: {name:'外送員小姐', speed:.17, yes:6, no:-3, delay:12, call:'你的早餐！還熱的！', angry:'早餐我放一樓喔。', thanks:'等我拍個送達照！'},
-    friend: {name:'同事小美', speed:.24, yes:8, no:-11, call:'欸欸欸！自己人！', angry:'你給我看一下手機。', thanks:'你救了我的全勤！'},
-    auntie: {name:'清潔阿姨', speed:.18, yes:5, no:-5, call:'腳抬一下，阿姨來了！', angry:'明天自己拖地。', thanks:'這條走廊我主場啦！'},
-    girl: {name:'小女孩', speed:.18, yes:10, no:-18, call:'哥哥，等我一下！', angry:'哥哥，你沒有愛心。', thanks:'謝謝哥哥！給你貼紙！'},
-    sleepy: {name:'慢吞吞上班族', speed:.078, yes:3, no:-1, call:'快了，我回個訊息。', angry:'咦？這是幾樓？', thanks:'啊，我忘記按送出了。'},
-    goose: {name:'鵝', speed:.16, yes:-9, no:6, call:'呱！呱呱！', angry:'呱？！', thanks:'呱！這台我的！'}
-  };
-  function random(seed) {
-    let v = 2166136261;
-    for (const ch of String(seed)) v = Math.imul(v ^ ch.charCodeAt(0), 16777619);
-    return function () {
-      v = (v + 0x6d2b79f5) | 0;
-      let n = Math.imul(v ^ (v >>> 15), 1 | v);
-      n ^= n + Math.imul(n ^ (n >>> 7), 61 | n);
-      return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-  function itinerary(seed) {
-    const rng = random(seed);
-    const types = Object.keys(people);
-    const bag = [];
-    let bosses = 0;
-    return Array.from({length:FLOORS}, () => {
-      const roll = rng(), count = roll < .10 ? 0 : roll < .49 ? 1 : roll < .84 ? 2 : 3;
-      return Array.from({length:count}, (_, id) => {
-        if (!bag.length) {
-          bag.push(...types.filter(type => type !== 'boss' || bosses < 2));
-          for (let i = bag.length - 1; i > 0; i--) {
-            const j = Math.floor(rng() * (i + 1));
-            [bag[i], bag[j]] = [bag[j], bag[i]];
-          }
-        }
-        const type = bag.pop();
-        if (type === 'boss') bosses++;
-        return {id, type, progress:.035 + rng() * .21, status:'waiting',
-          delay: id === 0 ? .15 : .15 + rng() * 1.65 + id * .2,
-          speed:people[type].speed * (.82 + rng() * .36)};
-      });
-    });
-  }
-  function emit(s, kind, type) { s.events.push({kind, type}); }
-  function arrive(s) {
-    s.floor++;
-    s.actors = s.route[s.floor - 1].map(a => ({...a}));
-    s.door = 'opening'; s.openness = 0; s.stopAge = 0; s.settled = 0;
-    s.presses = []; s.gooseAt = 2.5;
-    emit(s, 'arrival');
-  }
-  function create(seed = Date.now()) {
-    const s = {seed, route:itinerary(seed), screen:'play', time:START, elapsed:0,
-      popularity:50, floor:0, jam:0, events:[], stats:{pinched:0, geese:0, bossMisses:0, boarded:0, blocked:0, jams:0}};
-    arrive(s);
-    return s;
-  }
-  function score(s, n) { s.popularity = Math.max(0, Math.min(100, s.popularity + n)); }
-  function board(s, a) {
-    a.status = 'boarded'; s.stats.boarded++;
-    score(s, people[a.type].yes);
-    s.time += people[a.type].delay || 2;
-    if (a.type === 'goose') s.stats.geese++;
-    emit(s, 'board', a.type);
-  }
-  function open(s) {
-    if (s.screen !== 'play' || s.jam || s.door !== 'closing') return false;
-    s.door = 'opening'; s.settled = 0;
-    emit(s, 'open');
-    for (const a of s.actors) {
-      if (a.status === 'blocked' || a.status === 'pinched') {
-        a.status = 'running';
-        if (a.progress >= 1) board(s, a);
-      }
+const waves=[
+  ['普通女上班族','再一秒就打卡！',['ol'],[3.4]],
+  ['伸腳卡門姊','我的鞋先上！',['foot'],[3.9],'foot'],
+  ['飛天丟包千金','包包，幫我佔位！',['handbag'],[4.0],'handbag'],
+  ['滑壘女業務','安全上壘！',['ol','slide'],[4.1,4.2]],
+  ['狂奔新娘','捧花要遲到了！',['bride'],[4.6]],
+  ['掃地機器人騎士','讓一下，吸力全開！',['vacuum','ol'],[5.0,4.4]],
+  ['紙箱偽裝快遞妹','你的包裹自己來了！',['box','foot'],[4.45,4.25],'box'],
+  ['暴走白鵝軍團','嘎！嘎！嘎！',['goose','goose','goose','goose','goose'],[4.8,4.6,5.2,4.5,4.9]],
+  ['女子馬拉松大軍','終點線在電梯裡！',['marathon','marathon','marathon','marathon','marathon','handbag'],[4.8,5.0,4.75,5.1,4.9,4.8],'handbag'],
+  ['講電話的女上司','等我。考績還沒送。',['boss'],[4.8],'boss']
+];
+export const floors=waves.map(([name,call,types,speeds,jammer])=>({name,call,types,speeds,jammer}));
+const hits={foot:3,box:3,handbag:4,boss:5};
+const jamAt={foot:3.7,box:4.8,handbag:10,boss:7.2};
+const lanes=[0,-1.03,1.08,-1.66,1.7,-.53];
+export function fresh(){
+  return {screen:'title',waveIndex:-1,floor:0,doorClose:0,jammed:false,jamTapsLeft:0,deniedCount:0,combo:0,maxCombo:0,closeCalls:0,lives:3,bossOutcome:null,endingId:null,runners:[],score:0,phase:'idle',clock:0,events:[]};
+}
+function event(s,kind,data={}){s.events.push({kind,...data})}
+export function enter(s,idx,arriving=false){
+  const w=floors[idx];
+  Object.assign(s,{screen:'play',waveIndex:idx,floor:idx+1,phase:arriving?'opening':'run',beat:0,doorClose:arriving?1:0,velocity:0,lastTap:-10,jamUsed:false,jammed:false,jamTapsLeft:0,slow:0,travel:false,age:0});
+  s.runners=w.types.map((type,i)=>({type,x:lanes[i],z:23.0+(i%3)*.65+Math.floor(i/3)*.6,speed:w.speeds[i],status:'running',stun:0}));
+  event(s,'wave');
+}
+function checkJam(s){
+  const type=floors[s.waveIndex].jammer;
+  if(!type||s.jamUsed)return;
+  const index=s.runners.findIndex(r=>r.type===type),r=s.runners[index];
+  if(r.z>jamAt[type]&&s.doorClose<.64)return;
+  Object.assign(s,{jamUsed:true,jammed:true,jamTapsLeft:hits[type],jamIndex:index,jamAge:0,doorClose:Math.min(.72,s.doorClose)});
+  event(s,'jam',{index,type,z:r.z});
+  if(type==='foot'||type==='box')r.status='lunging';
+}
+function latch(s){
+  s.doorClose=1;s.velocity=0;s.phase='slam';s.beat=0;s.combo++;s.maxCombo=Math.max(s.combo,s.maxCombo);
+  s.deniedCount+=s.runners.length;
+  const closest=Math.min(...s.runners.map(r=>r.z));const close=closest<=2.6;
+  if(close){s.closeCalls++;s.slow=.2;}
+  s.score+=100*s.runners.length+25*s.combo+(close?250:0);
+  if(s.floor===10)s.bossOutcome='slammed';
+  event(s,'slam',{close});
+  s.runners.forEach((r,index)=>{if(r.z<=2.5&&r.status!=='bounced'){r.status='clamped';event(s,'bounce',{index})}});
+}
+function checkDoor(s){
+  checkJam(s);
+  if(s.jammed){s.doorClose=Math.min(.72,s.doorClose);return}
+  if(s.doorClose>=.995)latch(s);
+}
+export function push(s){
+  if(s.screen!=='play'||s.phase!=='run')return;
+  const gap=s.clock-s.lastTap,rapid=Math.max(0,Math.min(1,1-gap/.38));s.lastTap=s.clock;
+  if(s.jammed){
+    s.jamTapsLeft--;s.doorClose=Math.min(.72,s.doorClose+.085);event(s,'clank');
+    if(!s.jamTapsLeft){
+      const r=s.runners[s.jamIndex];s.jammed=false;r.status='bounced';r.stun=0;
+      event(s,'eject',{index:s.jamIndex,type:r.type});s.velocity=.16;
     }
-    return true;
+    return;
   }
-  function close(s, manual = true) {
-    if (s.screen !== 'play' || s.jam || s.door === 'closed') return false;
-    if (manual) {
-      s.presses = s.presses.filter(t => s.elapsed - t <= 1.5);
-      s.presses.push(s.elapsed);
-      if (s.presses.length >= 4) {
-        s.presses = []; s.jam = JAM; s.stats.jams++; s.time += 9;
-        emit(s, 'jam'); return true;
-      }
+  s.doorClose+=.095+.029*rapid;s.velocity=Math.min(.33,s.velocity+.09+.08*rapid);
+  event(s,'tap',{rapid});checkDoor(s);
+}
+function barge(s,index){
+  s.phase='barge';s.beat=0;s.velocity=0;s.lives--;s.combo=0;s.runners[index].status='entered';s.jammed=false;s.jamTapsLeft=0;
+  if(s.floor===10)s.bossOutcome='entered';
+  event(s,'barge',{index});
+}
+function finish(s){
+  s.screen='result';s.phase='done';
+  s.endingId=s.bossOutcome==='slammed'?(s.lives===3?'dictator':'fired'):s.bossOutcome==='entered'?(s.deniedCount>=14?'diplomat':'saint'):'sardine';
+  event(s,'result');
+}
+export const titles={dictator:'終極電梯獨裁者（已被開除）',fired:'冷血關門魔人（明天收紙箱）',diplomat:'看臉色關門大師',sardine:'社恐崩潰沙丁魚',saint:'人間活菩薩電梯員'};
+export function tick(s,dt,held=false){
+  if(s.screen!=='play')return;
+  s.clock+=dt;s.age+=dt;
+  if(s.phase==='slam'||s.phase==='barge'){
+    s.beat+=dt;s.slow=Math.max(0,s.slow-dt);
+    if(s.phase==='barge'){s.doorClose=Math.max(0,s.doorClose-dt*1.8);const r=s.runners.find(r=>r.status==='entered');r.z-=dt*3.3;}
+    const travelAt=s.phase==='slam'?.86:.75;
+    if(s.beat>=travelAt){
+      if(s.floor===10||s.lives===0){finish(s);return}
+      if(!s.travel){s.travel=true;event(s,'travel')}
+      s.doorClose=Math.min(1,s.doorClose+dt*3);
+      if(s.beat>=travelAt+.48)enter(s,s.waveIndex+1,true);
     }
-    if (s.door !== 'closing') {
-      s.door = 'closing';
-      // A complete close cycle takes 1.2 s even when reversed mid-opening.
-      s.closeStart = s.openness; s.closeAge = 0;
-      emit(s, 'close');
-    }
-    return true;
+    return;
   }
-  function seal(s) {
-    s.door = 'closed'; s.openness = 0;
-    for (const a of s.actors) {
-      if (a.status === 'boarded') continue;
-      if (a.status !== 'pinched') a.status = 'blocked';
-      if (!a.injured) {
-        if (a.type === 'boss') s.stats.bossMisses++;
-        score(s, people[a.type].no);
-      }
-      s.stats.blocked++;
-      emit(s, 'miss', a.type);
-    }
-    s.ride = TRAVEL + .85 * s.stats.geese;
-    emit(s, 'ride');
+  if(s.phase==='opening'){
+    const duration=3.1;
+    s.doorClose=Math.pow(Math.max(0,1-s.age/duration),2);
+    if(s.doorClose<=0)s.phase='run';
   }
-  function step(s, dt) {
-    s.elapsed += dt; s.time += dt * RATE;
-    if (s.jam > 0) {
-      s.jam = Math.max(0, s.jam - dt);
-      if (!s.jam) emit(s, 'resume');
-      return;
+  if(s.jammed)s.jamAge+=dt;
+  for(let i=0;i<s.runners.length;i++){
+    const r=s.runners[i];
+    if(r.status==='bounced'){
+      r.stun+=dt;r.z+=dt*13;
+      if(r.stun>1.05){r.status='running';event(s,'recover',{index:i});}
+      continue;
     }
-    if (s.door === 'closed') {
-      s.ride -= dt;
-      if (s.ride <= 0) {
-        if (s.floor < FLOORS) arrive(s);
-        else { s.screen = 'result'; s.ending = ending(s); emit(s, 'end'); }
-      }
-      return;
+    let speed=r.type==='slide'&&r.z<11?5.6:r.speed;
+    if(s.phase==='opening')speed*=s.floor===9?.53:.78;
+    if(s.jammed&&i===s.jamIndex){
+      if(r.status==='lunging')speed=Math.max(speed,(r.z-1.35)*8);
+      if(r.z<=1.65&&s.jamAge<1.28)speed=0;
     }
-    s.stopAge += dt;
-    if (s.door === 'opening') {
-      s.openness = Math.min(1, s.openness + dt / OPEN);
-      if (s.openness === 1) s.door = 'open';
-    } else if (s.door === 'closing') {
-      s.closeAge += dt;
-      s.openness = s.closeStart * Math.max(0, 1 - s.closeAge / CLOSE);
-    }
-    for (const a of s.actors) {
-      if (a.status === 'waiting' && s.stopAge >= a.delay) {
-        a.status = 'running'; emit(s, 'appear', a.type);
-      }
-      if (a.status !== 'running') continue;
-      const boost = a.type === 'auntie' && a.progress >= .45 ? 2.8 : 1;
-      a.progress = Math.min(1, a.progress + dt * a.speed * boost);
-      if (s.door === 'closing' && s.openness <= .36 && a.progress >= .86) {
-        a.status = 'pinched';
-        if (!a.injured && a.type !== 'goose') {
-          a.injured = true; s.stats.pinched++;
-          if (a.type === 'boss') s.stats.bossMisses++;
-          score(s, people[a.type].no - 2);
-        }
-        emit(s, 'pinch', a.type);
-      } else if (a.progress >= 1) {
-        if (s.door === 'closing') { a.status = 'blocked'; emit(s, 'block', a.type); }
-        else board(s, a);
-      }
-    }
-    if (s.door === 'closing' && s.closeAge >= CLOSE) seal(s);
-    if (s.door === 'open' && s.actors.every(a => a.status === 'boarded')) {
-      s.settled += dt;
-      if (s.settled >= 2.2) close(s, false);
-    }
-    if (s.stats.geese && s.stopAge >= s.gooseAt) {
-      s.gooseAt = s.stopAge + 3; emit(s, 'honk');
-    }
+    r.z=Math.max(.20,r.z-speed*dt);
+    if(r.z<=.25&&s.doorClose<.85){barge(s,i);return}
   }
-  function advance(s, seconds) {
-    if (!Number.isFinite(seconds)) return;
-    while (seconds > 0 && s.screen === 'play') {
-      const dt = Math.min(1 / 60, seconds);
-      step(s, dt); seconds -= dt;
-    }
-  }
-  function ending(s) {
-    if (s.stats.geese >= 2) return {title:'鵝佔領電梯', line:'公司換董事長了。呱。', grade:'鵝'};
-    if (s.time < DEADLINE) {
-      if (s.popularity >= BEST && !s.stats.bossMisses && !s.stats.geese && !s.stats.jams)
-        return {title:'電梯之神', line:'全勤跟人情，你兩張都刷。', grade:'神'};
-      if (s.popularity >= 45 && s.stats.bossMisses < 2) return {title:'全勤上班族', line:'打卡成功，靈魂還在一樓。', grade:'穩'};
-      return {title:'冷血關門王', line:'全勤獎金，剛好買人緣。', grade:'冷'};
-    }
-    if (s.popularity >= 55 && s.stats.bossMisses < 2) return {title:'大好人', line:'全公司都到齊了，除了全勤。', grade:'暖'};
-    return {title:'明天不用來了', line:'打卡機說，它已經盡力了。', grade:'慘'};
-  }
-  function clock(t) {
-    const n = Math.floor(t);
-    return [Math.floor(n / 3600),Math.floor(n / 60) % 60,n % 60].map(x => String(x).padStart(2,'0')).join(':');
-  }
-  return {create, advance, open, close, ending, clock, itinerary, people, START, DEADLINE, FLOORS, RATE, BEST, CLOSE, OPEN, TRAVEL, JAM};
-});
+  if(s.phase!=='run')return;
+  const recent=s.clock-s.lastTap<.15;
+  s.velocity*=Math.exp(-8*dt);
+  const drift=held?.12:recent?-.12:-.30;
+  s.doorClose=Math.max(0,s.doorClose+(s.velocity+drift)*dt);
+  checkDoor(s);
+}
